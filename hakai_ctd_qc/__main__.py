@@ -3,6 +3,7 @@ import json
 import os
 import sys
 import warnings
+from functools import cache
 from pathlib import Path
 
 import click
@@ -11,7 +12,6 @@ import numpy as np
 import pandas as pd
 import sentry_sdk
 from dotenv import load_dotenv
-from hakai_api import Client
 from ioos_qc.config import Config
 from ioos_qc.stores import PandasStore
 from ioos_qc.streams import PandasStream
@@ -44,7 +44,7 @@ QARTOD_DTYPE = pd.CategoricalDtype([9, 2, 1, 3, 4], ordered=True)
 
 
 def check_hakai_database_rebuild(api_root):
-    response = client.get(f"{api_root}/api/rebuild_status")
+    response = get_client().get(f"{api_root}/api/rebuild_status")
     is_running_rebuilding = response.json()[0]["rebuild_running"]
     if is_running_rebuilding:
         logger.warning(
@@ -138,10 +138,21 @@ if "HAKAI_API_TOKEN" in os.environ:
     logger.info(
         "HAKAI_API_TOKEN as env variable: {}", len(os.environ["HAKAI_API_TOKEN"])
     )
-# Global variable!!!
-client = Client(credentials=os.environ.get("HAKAI_API_TOKEN"))
 
 
+@cache
+def get_client():
+    """Authenticated Hakai API client, built on first use.
+
+    Kept lazy so that importing this module neither requires credentials nor
+    hits the network, which lets the test suite run offline.
+    """
+    from hakai_api import Client
+
+    return Client(credentials=os.environ.get("HAKAI_API_TOKEN"))
+
+
+@cache
 def get_hakai_station_list():
     """get_hakai_station_list
         Retrieve station list available within the Hakai production database.
@@ -151,14 +162,10 @@ def get_hakai_station_list():
             associated depth, latitude, and longitude
     """
     return pd.DataFrame(
-        client.get(
-            "https://portal.hakai.org/api/eims/views/output/sites?limit=-1"
-        ).json()
+        get_client()
+        .get("https://portal.hakai.org/api/eims/views/output/sites?limit=-1")
+        .json()
     ).rename(columns={"name": "station", "depth": "station_depth"})
-
-
-# Global variable!!!
-hakai_stations = get_hakai_station_list()
 
 
 def _run_ioosqc_on_dataframe(df, qc_config, tinp="t", zinp="z", lat="lat", lon="lon"):
@@ -256,11 +263,16 @@ def _cleanup():
     sys.exit(1)
 
 
-def run_qc_profiles(df, metadata):
+def run_qc_profiles(df, metadata, stations=None):
     """
     Main method that runs on a number of profiles a series of QARTOD tests and specific
     to the Hakai CTD Dataset.
+
+    `stations` defaults to the live station list from the production database. The
+    test suite passes a local snapshot instead so it can run offline.
     """
+    if stations is None:
+        stations = get_hakai_station_list()
     # Read configurations
     qartod_config = QARTOD_TESTS_CONFIGURATION
     hakai_tests_config = HAKAI_TESTS_CONFIGURATION
@@ -363,7 +375,7 @@ def run_qc_profiles(df, metadata):
     if "depth_range_test" in hakai_tests_config:
         logger.debug("Review maximum depth per profile vs station")
         df = hakai_tests.hakai_station_maximum_depth_test(
-            df, hakai_stations, **hakai_tests_config["depth_range_test"]
+            df, stations, **hakai_tests_config["depth_range_test"]
         )
     # Apply Query Based Flag
     if "query_based_flag" in hakai_tests_config:
@@ -407,7 +419,7 @@ def run_qc_profiles(df, metadata):
 @retry()
 def get_hakai_data(url):
     """Run query to hakai api and return a pandas dataframe if sucessfull."""
-    response = client.get(url)
+    response = get_client().get(url)
     response.raise_for_status()
     return pd.DataFrame(response.json())
 
@@ -416,7 +428,7 @@ def get_hakai_data(url):
 @retry()
 def post_hakai_data(url, post):
     """Post data to hakai api"""
-    response = client.post(url, post)
+    response = get_client().post(url, post)
     response.raise_for_status()
 
 

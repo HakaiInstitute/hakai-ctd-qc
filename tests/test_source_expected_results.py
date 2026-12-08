@@ -4,16 +4,11 @@ from tests.hakai_ids_with_issues import HAKAI_IDS_WITH_ISSUES
 
 
 @pytest.fixture(scope="module")
-def source(request):
-    return request.config.getoption("--test-suite-from")
-
-
-@pytest.fixture(scope="module")
-def df_test_suite(source, df_initial, df_local):
-    if source == "local":
+def df_test_suite(test_suite_qc, df_initial, df_local):
+    if test_suite_qc:
         # Review locally processed data
         return df_local
-    # Review original dat from server
+    # Review original data from the source
     return df_initial
 
 
