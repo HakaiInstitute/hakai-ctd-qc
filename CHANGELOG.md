@@ -1,5 +1,14 @@
 # CHANGELOG
 
+## Unreleased
+
+### Remove
+
+- Remove the fastapi endpoints and in-process scheduler added in v1.0.0. The tool is now
+  run as a one-shot container scheduled by Windmill, so the HTTP API was no longer used.
+- Drop the dependencies that only supported that API: `fastapi`, `uvicorn`, `apscheduler`,
+  `scheduler`, `cron-descriptor`, and `panel`.
+
 ## v1.0.1(2026-06-19)
 - Move package management to `uv`
 
@@ -8,6 +17,7 @@
 ### Add
 
 - Add fastapi endpoints to run qc on cron and trigger specific subsets on demande
+  (removed again, see Unreleased)
 
 ## v0.3.0 (2024-07-02)
 

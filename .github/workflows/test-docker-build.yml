@@ -15,8 +15,8 @@ permissions:
   contents: read
 
 jobs:
-  miniconda:
-    name: Run linter and test suite
+  docker-build-test:
+    name: Build image and run a QC pass against the dev API
     runs-on: ubuntu-latest
     permissions:
       contents: read
