@@ -116,12 +116,18 @@ see [Windmill Schedules](https://windmill-dev-server.windmill.hakai.app/schedule
 
 ### Continuous Integration
 
-All CI lives in `.github/workflows/`. There are three workflows, and no workflow
-currently runs `pytest` — the Python test suite described in [Testing](#testing) is a
-local/manual step. The workflow that used to do it (`test-package-install.yml`) was
-removed; the docker build test below is the only automated check on a pull request.
+All CI lives in `.github/workflows/`.
 
-1. **Docker build test** — [test-docker-build.yml](.github/workflows/test-docker-build.yml)
+1. **Test suite** — [test-package.yml](.github/workflows/test-package.yml) runs
+   `uv run pytest tests/` on pull requests touching `hakai_ctd_qc/**`, `tests/**`,
+   `pyproject.toml` or `uv.lock`, and on every push to `main`/`development`. It runs
+   **without a `HAKAI_API_TOKEN`**: the suite defaults to `--test-suite-from local` and
+   reads the committed parquet fixtures in `tests/test_data/`. A session-scoped
+   `_forbid_api_calls` fixture fails the run if anything tries to build an API client
+   during a local run, so an accidental network dependency surfaces as a clear error
+   instead of a credential prompt.
+
+2. **Docker build test** — [test-docker-build.yml](.github/workflows/test-docker-build.yml)
    runs on pull requests targeting `main` or `development`, and on manual dispatch. It is
    path-filtered: it only fires when `pyproject.toml`, `Dockerfile`, `docker-compose.yaml`
    or the workflow file itself changes, so a pure Python change will not trigger it. The
@@ -134,13 +140,13 @@ removed; the docker build test below is the only automated check on a pull reque
    `https://portaldev.hakai.org/api` with uploading disabled, so the check exercises a real
    end-to-end QC pass without writing anything back to the database.
 
-2. **Production image build** — [build.yml](.github/workflows/build.yml) runs on push to
+3. **Production image build** — [build.yml](.github/workflows/build.yml) runs on push to
    `main` and on manual dispatch. It builds and pushes
    `ghcr.io/hakaiinstitute/hakai_ctd_qc`, tagging `latest` on `main`. Semver tag patterns
    are also configured, but since the workflow only triggers on branch pushes and manual
    dispatch — never on a git tag — `latest` is in practice the only tag produced.
 
-3. **Development image build** — [build_dev.yml](.github/workflows/build_dev.yml) does the
+4. **Development image build** — [build_dev.yml](.github/workflows/build_dev.yml) does the
    same on push to `development`, publishing to
    `ghcr.io/hakaiinstitute/hakai_ctd_qc_dev`.
 
@@ -149,14 +155,14 @@ removed; the docker build test below is the only automated check on a pull reque
    `CI_TOKEN` secret. Windmill pulls `:latest` on its next scheduled run, so merging to
    `main` or `development` *is* the deploy step — there is no separate release action.
 
-4. **Workflow hardening** — all three workflows pin actions to a commit SHA, declare
+5. **Workflow hardening** — all workflows pin actions to a commit SHA, declare
    least-privilege `permissions: contents: read`, and check out with
    `persist-credentials: false`. These came out of the Trivy and zizmor remediation in
    [#53](https://github.com/HakaiInstitute/hakai-ctd-qc/pull/53); adding an unpinned action,
    a broader permission, or a credential-persisting checkout will reintroduce those
    findings. The scanners themselves are not run from a workflow in this repository.
 
-5. **Errors and monitoring** — Sentry is used to monitor the different errors and cron jobs.
+6. **Errors and monitoring** — Sentry is used to monitor the different errors and cron jobs.
    Only the main deployment is required to run a cron job to make sure any newly submitted
    data is QCed; the run is wrapped in a Sentry cron monitor keyed on `SENTRY_MONITOR_ID`.
    See the following links for any
@@ -189,14 +195,45 @@ To run all the tests locally:
 uv run pytest .
 ```
 
+This needs no credentials and makes no network calls. It reads three committed
+snapshots from `tests/test_data/`: the cast data, the cast metadata, and the station
+list (`hakai_stations.parquet`, which supplies the `station_depth` used by the
+`depth_in_station_range` test). Pinning the station list also keeps the expected flags
+stable when a station's recorded depth changes in the database.
+
 To run all the tests with the production data (hecate) or development data (goose). Use the `--test-suite-from` option. Here's an example for goose:
 
 ```shell
 uv run pytest . --test-suite-from goose
 ```
 
-Once to test the results on any of the databases without rerunning the tests on the data, you can use the `--test-suite-qc False` option.
+By default the suite re-runs the QC locally when `--test-suite-from=local` and checks
+the source's own stored flags otherwise. Use `--test-suite-qc` to force either
+behaviour — for example, to check the flags already stored in goose without re-running
+the QC:
 
 ```shell
 uv run pytest . --test-suite-from goose --test-suite-qc False -k test_source_expected_results
 ```
+
+#### Regenerating the fixtures
+
+The snapshots are refreshed individually so that updating one does not silently
+re-baseline the others against current server state:
+
+```shell
+uv run python -m tests.utils stations          # station list only
+uv run python -m tests.utils data metadata     # cast data and metadata
+uv run python -m tests.utils                   # all three
+```
+
+Refreshing `data` or `metadata` re-baselines the expected QC results, so review the
+resulting diff before committing it.
+
+#### Test suite performance
+
+The full QC pipeline is the dominant cost, so it runs **once per session** and each
+test module receives a copy (copying the result is ~0.05 s, versus minutes for a QC
+pass). If you add a module that needs QCed data, depend on the existing `df_local`
+fixture rather than calling `run_qc_profiles` yourself, or the suite will pay for
+another full pass.

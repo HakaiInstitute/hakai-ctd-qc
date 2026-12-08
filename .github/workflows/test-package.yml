@@ -1,0 +1,49 @@
+name: Test Package
+on:
+  pull_request:
+    branches:
+      - main
+      - development
+    paths:
+      - hakai_ctd_qc/**
+      - tests/**
+      - pyproject.toml
+      - uv.lock
+      - .github/workflows/test-package.yml
+  push:
+    branches:
+      - main
+      - development
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    name: Run the test suite against the local fixtures
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      # No HAKAI_API_TOKEN: the suite defaults to --test-suite-from local and reads
+      # tests/test_data/*.parquet, so it must not reach the Hakai API. The
+      # _forbid_api_calls fixture in tests/conftest.py turns an accidental network
+      # dependency into a clear failure rather than a credential prompt.
+      - name: Run tests
+        env:
+          LOGURU_LEVEL: ERROR
+          IGNORE_WARNINGS: "true"
+        run: uv run pytest tests/
