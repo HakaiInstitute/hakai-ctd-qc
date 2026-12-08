@@ -1,23 +1,37 @@
-name: Disable - Deploy to caprover server 
+name: Disable - Deploy to caprover server
 on:
   push:
     branches:
       - main
       - development
   workflow_dispatch:
+
+permissions:
+  contents: read
+
 jobs:
   run-qc:
     name: Deploy app on caprover server
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     environment:
       name: ${{ github.ref_name }}
       url: ${{ vars.APP_URL }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 16
       - name: Install Caprover CLI
-        run: npm install -g caprover
+        # There is no package.json to lock the CLI against, so it is pinned to an
+        # exact version instead.
+        run: npm install -g caprover@2.4.4 # zizmor: ignore[adhoc-packages]
       - name: Tell Caprover server to deploy ${{ github.ref_name }} branch to ${{ vars.CAPROVER_URL }}
-        run: caprover deploy --caproverUrl ${{ vars.CAPROVER_URL }} --appToken ${{ secrets.CAPROVER_APP_TOKEN}} --branch '${{ github.ref_name }}' --appName hakai-ctd-qc
+        env:
+          CAPROVER_URL: ${{ vars.CAPROVER_URL }}
+          CAPROVER_APP_TOKEN: ${{ secrets.CAPROVER_APP_TOKEN }}
+          BRANCH_NAME: ${{ github.ref_name }}
+        run: caprover deploy --caproverUrl "$CAPROVER_URL" --appToken "$CAPROVER_APP_TOKEN" --branch "$BRANCH_NAME" --appName hakai-ctd-qc
